@@ -1,4 +1,9 @@
-# mr-email-checker
+
+<p align="center">
+  <a href="https://github.com/rohittiwari-dev/mr-email-checker">
+    <img src="https://raw.githubusercontent.com/rohittiwari-dev/mr-email-checker/main/assets/logo.png" alt="mr-email-checker logo" width="360" />
+  </a>
+</p>
 
 > Production-grade email validation & verification for Node.js — **zero runtime dependencies**.
 
@@ -12,6 +17,8 @@
 - **Is it a purchased/custom mailbox domain?** — and *who hosts it* (Google Workspace, Microsoft 365, Zoho, Fastmail, Proton, Cloudflare Email Routing, …).
 - **Is it a role account?** (`info@`, `support@`, `admin@` …)
 - **Did they make a typo?** — "did you mean `jane@gmail.com`?"
+
+> Typo detection uses **Damerau-Levenshtein** distance (a single adjacent-letter swap counts as one edit, matching how people actually mistype) with a tight default threshold of `1`. This catches real slips like `gmial.com` → `gmail.com` while *not* misfiring on legitimate lookalike domains such as `yopmail.com` (which is a real disposable provider, not a typo of `hotmail.com`). Known providers are never flagged as typos.
 
 Every check folds into a single **0–100 deliverability score** and a `low`/`medium`/`high` risk bucket.
 
@@ -197,7 +204,7 @@ interface VerifyOptions {
   allowlist?: Iterable<string>;   // never treat these as disposable
   blocklist?: Iterable<string>;   // always treat these as disposable
   suggestTypos?: boolean;         // default true
-  typoThreshold?: number;         // max edit distance, default 2
+  typoThreshold?: number;         // max Damerau edit distance, default 1
   cacheTtlMs?: number;            // DNS cache TTL, default 300000 (0 disables)
   resolveMx?: (domain: string) => Promise<MxRecord[]>; // inject a custom resolver (DoH, tests)
 }
