@@ -14,6 +14,7 @@ import type { MxRecord, MxResult } from "../src/index.js";
 
 const validMx = (records: MxRecord[]): MxResult => ({
   valid: true,
+  status: "ok",
   records,
   usedImplicitMx: false,
   error: null,

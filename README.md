@@ -20,7 +20,9 @@
 
 > Typo detection uses **Damerau-Levenshtein** distance (a single adjacent-letter swap counts as one edit, matching how people actually mistype) with a tight default threshold of `1`. This catches real slips like `gmial.com` → `gmail.com` while *not* misfiring on legitimate lookalike domains such as `yopmail.com` (which is a real disposable provider, not a typo of `hotmail.com`). Known providers are never flagged as typos.
 
-Every check folds into a single **0–100 deliverability score** and a `low`/`medium`/`high` risk bucket.
+Every check folds into a single **`status` verdict** (`deliverable` / `risky` / `undeliverable` / `unknown`), a **0–100 deliverability score** and a `low`/`medium`/`high` risk bucket.
+
+> **Accuracy guarantee:** only *authoritative* DNS answers can mark an address undeliverable. If the lookup itself fails (VPN, firewall, resolver down), the checker retries, falls back to **DNS-over-HTTPS** (Cloudflare → Google), and — if even that is unreachable — reports `status: "unknown"` instead of falsely condemning a real address. Transport failures are never cached.
 
 ---
 
@@ -45,6 +47,7 @@ import { verifyEmail } from "mr-email-checker";
 
 const report = await verifyEmail("jane.doe@gmail.com");
 
+console.log(report.status);         // "deliverable" — the one field to act on
 console.log(report.valid);          // true
 console.log(report.score);          // 82
 console.log(report.risk);           // "low"
@@ -69,13 +72,14 @@ interface EmailReport {
   input: string;                    // exactly what you passed in
   email: string | null;             // normalized (lowercased domain, punycoded IDN)
   canonical: string | null;         // dedupe key (gmail dots removed, +tag stripped)
-  valid: boolean;                   // syntax OK + domain accepts mail + not proven undeliverable
+  status: EmailStatus;              // "deliverable" | "risky" | "undeliverable" | "unknown"
+  valid: boolean;                   // never proven undeliverable (fails open on network errors)
   score: number;                    // 0–100 deliverability confidence
   risk: "low" | "medium" | "high";
   reasons: ReasonCode[];            // machine-readable signals, e.g. ["free_provider", "role_account"]
 
   syntax: SyntaxResult;             // localPart, domain, subaddress, quoted, unicode…
-  mx: MxResult;                     // records[], usedImplicitMx, error
+  mx: MxResult;                     // status, records[], usedImplicitMx, error
   smtp: SmtpResult;                 // verdict, code, message, catchAll, latencyMs
   domain: DomainInfo;               // kind, isFreeProvider, isDisposable, isCustomDomain, mailProvider
 
@@ -85,12 +89,24 @@ interface EmailReport {
 }
 ```
 
+### `status` — the one field to act on
+
+| status | Meaning | Typical action |
+| --- | --- | --- |
+| `deliverable` | The domain verifiably accepts mail and nothing disproved the mailbox. | Accept. |
+| `risky` | Mail arrives, but you probably don't want it: disposable domain or catch-all server. | Your call — block disposables, soft-accept catch-alls. |
+| `undeliverable` | Proven bad: invalid syntax, non-existent domain, no mail servers (or null MX), or the mailbox was rejected by SMTP. | Reject. |
+| `unknown` | Verification itself failed (DNS unreachable even over DoH). **Not** evidence against the address. | Accept and re-verify later, or queue for retry. |
+
+Only authoritative DNS answers produce `undeliverable`. A resolver that is down, blocked or refusing connections yields `unknown` — never a false `no_mx_records`.
+
 ### Example output
 
 ```jsonc
 // verifyEmail("info@acmecorp.com")
 {
   "email": "info@acmecorp.com",
+  "status": "deliverable",
   "valid": true,
   "score": 72,
   "risk": "low",
@@ -207,6 +223,7 @@ interface VerifyOptions {
   typoThreshold?: number;         // max Damerau edit distance, default 1
   cacheTtlMs?: number;            // DNS cache TTL, default 300000 (0 disables)
   resolveMx?: (domain: string) => Promise<MxRecord[]>; // inject a custom resolver (DoH, tests)
+  dohFallback?: boolean;          // default true — DoH rescue when the system resolver is unreachable
 }
 
 interface SmtpOptions {
@@ -221,6 +238,8 @@ interface SmtpOptions {
 ```
 
 ### Custom lists & a DoH resolver
+
+> DNS-over-HTTPS is already built in as an automatic *fallback* (`dohFallback`, on by default): if the system resolver refuses or drops queries, the lookup is retried via Cloudflare and then Google DoH before anything is reported as `unknown`. The `resolveMx` option below is only needed when you want to *replace* the system resolver entirely.
 
 ```ts
 await verifyEmail("user@corp.internal", {
@@ -251,6 +270,7 @@ The score starts from a DNS-backed baseline and adjusts on every signal:
 | ---------------------------------------- | ----------------- |
 | Disposable domain                        | hard floor → `2`  |
 | No MX / domain doesn't exist             | hard floor → `5`  |
+| DNS unreachable (`status: "unknown"`)    | neutral `45`      |
 | Valid syntax + MX present                | baseline `55`     |
 | Known free provider                      | **+15**           |
 | Custom/purchased domain                  | **+10**           |
@@ -298,6 +318,7 @@ node scripts/update-lists.mjs
 ## Design notes & limitations
 
 - **No email is ever sent.** The SMTP check ends at `RCPT TO` and quits.
+- **A network failure is never evidence.** Only authoritative DNS answers (NXDOMAIN, no records, null MX) can produce `undeliverable`. Resolver/transport errors retry, fall back to DoH, and finally surface as `status: "unknown"` with a `dns_error` reason — and are never cached.
 - **SMTP is best-effort.** Greylisting, catch-all servers, tarpitting and port-25 filtering mean a live mailbox check is a strong signal, not a guarantee. Treat `deliverable` as high-confidence and `catch_all`/`blocked`/`timeout` as "unknown".
 - **Syntax is a practical subset.** It accepts what real MTAs accept and rejects the pathological-but-technically-legal corners (bare IP literals, comments) that never appear in genuine signups.
 - **This is validation, not authentication.** It tells you an address is well-formed and reachable — not that the person controls it. Pair it with a confirmation email for anything security-sensitive.

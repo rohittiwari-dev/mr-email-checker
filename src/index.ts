@@ -30,9 +30,11 @@ export { identifyProvider, ROLE_ACCOUNTS, POPULAR_DOMAINS } from "./constants/me
 // Types.
 export type {
   EmailReport,
+  EmailStatus,
   SyntaxResult,
   MxResult,
   MxRecord,
+  MxStatus,
   SmtpResult,
   DomainInfo,
   DomainKind,

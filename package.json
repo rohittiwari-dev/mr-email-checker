@@ -1,6 +1,6 @@
 {
   "name": "mr-email-checker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Production-grade email validation for Node.js — syntax, MX records, SMTP mailbox verification, disposable/free-provider detection, custom-domain classification, catch-all detection, typo suggestions and risk scoring.",
   "keywords": [
     "email",

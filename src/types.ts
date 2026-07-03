@@ -2,6 +2,25 @@
  * mr-email-checker — public type definitions.
  */
 
+/**
+ * The one field to look at: overall deliverability verdict.
+ *
+ * - `deliverable`   — the domain verifiably accepts mail and nothing disproved the mailbox.
+ * - `risky`         — mail arrives, but you probably don't want to send it (disposable, catch-all).
+ * - `undeliverable` — proven bad: invalid syntax, non-existent domain, no mail servers, or mailbox rejected.
+ * - `unknown`       — verification itself failed (e.g. DNS was unreachable); NOT evidence against the address.
+ */
+export type EmailStatus = "deliverable" | "risky" | "undeliverable" | "unknown";
+
+/** What the MX lookup actually established. */
+export type MxStatus =
+  | "ok" // domain can receive mail (MX, or implicit A/AAAA fallback)
+  | "no_records" // authoritative answer: no MX, A or AAAA records
+  | "nxdomain" // authoritative answer: the domain does not exist
+  | "null_mx" // RFC 7505 null MX — the domain explicitly refuses mail
+  | "error" // DNS lookup failed (network/resolver) — says nothing about the domain
+  | "skipped"; // lookup never ran (e.g. syntax already failed)
+
 /** How a domain is classified once all signals are combined. */
 export type DomainKind =
   | "free" // gmail.com, yahoo.com, outlook.com …
@@ -74,6 +93,12 @@ export interface MxRecord {
 export interface MxResult {
   /** True when the domain can receive mail (has MX, or an A/AAAA fallback per RFC 5321 §5.1). */
   valid: boolean;
+  /**
+   * What the lookup established. Crucially, `error` means the DNS query itself
+   * failed (resolver down, network blocked) — the domain may be perfectly fine.
+   * Only `no_records`, `nxdomain` and `null_mx` are proof the domain can't receive mail.
+   */
+  status: MxStatus;
   /** MX records sorted by priority (lowest first). */
   records: MxRecord[];
   /** True when there were no MX records but an A/AAAA record exists (implicit MX). */
@@ -134,7 +159,16 @@ export interface EmailReport {
    * gmail dots removed, subaddress (`+tag`) stripped, provider aliases folded.
    */
   canonical: string | null;
-  /** Overall boolean: syntactically valid + domain can receive mail + not proven undeliverable. */
+  /**
+   * Overall deliverability verdict — the simplest field to act on.
+   * Gate signups on `status !== "undeliverable"` (and treat `risky` per your tolerance).
+   */
+  status: EmailStatus;
+  /**
+   * Overall boolean: never proven undeliverable.
+   * Fails open: when verification itself errors (see `status === "unknown"`),
+   * a real address is not condemned for a network hiccup.
+   */
   valid: boolean;
   /** 0–100 confidence that mail sent to this address will reach a real human mailbox. */
   score: number;
@@ -196,6 +230,13 @@ export interface VerifyOptions {
   cacheTtlMs?: number;
   /** Custom DNS resolver — handy for tests or DoH setups. */
   resolveMx?: (domain: string) => Promise<MxRecord[]>;
+  /**
+   * Retry lookups over DNS-over-HTTPS (Cloudflare, then Google) when the
+   * system resolver is unreachable. Only fires on transport failures.
+   * Set false if queried domains must never leave your network.
+   * @default true
+   */
+  dohFallback?: boolean;
 }
 
 export interface BatchOptions extends VerifyOptions {

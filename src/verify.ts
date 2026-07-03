@@ -1,6 +1,7 @@
 import type {
   BatchOptions,
   EmailReport,
+  EmailStatus,
   ReasonCode,
   VerifyOptions,
 } from "./types.js";
@@ -37,7 +38,7 @@ export async function verifyEmail(input: string, options: VerifyOptions = {}): P
 
   const syntax = checkSyntax(input);
 
-  const emptyMx = (): EmailReport["mx"] => ({ valid: false, records: [], usedImplicitMx: false, error: null });
+  const emptyMx = (): EmailReport["mx"] => ({ valid: false, status: "skipped", records: [], usedImplicitMx: false, error: null });
   const skippedSmtp = {
     verdict: "skipped" as const,
     host: null,
@@ -53,6 +54,7 @@ export async function verifyEmail(input: string, options: VerifyOptions = {}): P
       input,
       email: null,
       canonical: null,
+      status: "undeliverable",
       valid: false,
       score: 0,
       risk: "high",
@@ -93,9 +95,15 @@ export async function verifyEmail(input: string, options: VerifyOptions = {}): P
     timeoutMs: options.dnsTimeoutMs ?? 5000,
     cacheTtlMs: options.cacheTtlMs ?? 300_000,
     ...(options.resolveMx ? { resolveMx: options.resolveMx } : {}),
+    ...(options.dohFallback !== undefined ? { dohFallback: options.dohFallback } : {}),
   });
-  if (!mx.valid) {
-    reasons.add(mx.error?.includes("does not exist") ? "no_dns_records" : "no_mx_records");
+  if (mx.status === "error") {
+    // The lookup itself failed — that's a fact about our network, not the domain.
+    reasons.add("dns_error");
+  } else if (mx.status === "nxdomain") {
+    reasons.add("no_dns_records");
+  } else if (!mx.valid) {
+    reasons.add("no_mx_records");
   }
 
   // Domain classification.
@@ -142,16 +150,14 @@ export async function verifyEmail(input: string, options: VerifyOptions = {}): P
   }
 
   const score = computeScore({ mx, smtp, domainInfo, isRoleAccount, hasTypo: didYouMean !== null });
-  const valid =
-    syntax.valid &&
-    mx.valid &&
-    !domainInfo.isDisposable &&
-    smtp.verdict !== "undeliverable";
+  const status = computeStatus(mx, smtp, domainInfo);
+  const valid = status !== "undeliverable" && !domainInfo.isDisposable;
 
   return {
     input,
     email: syntax.normalized,
     canonical: canonicalize(localPart, domain),
+    status,
     valid,
     score,
     risk: riskFromScore(score),
@@ -166,6 +172,25 @@ export async function verifyEmail(input: string, options: VerifyOptions = {}): P
   };
 }
 
+/**
+ * Collapses every signal into the single verdict most callers should act on.
+ * Only *authoritative* negatives produce "undeliverable" — a failed lookup
+ * yields "unknown" so a network hiccup never condemns a real address.
+ */
+function computeStatus(
+  mx: EmailReport["mx"],
+  smtp: EmailReport["smtp"],
+  domainInfo: EmailReport["domain"],
+): EmailStatus {
+  if (smtp.verdict === "undeliverable") return "undeliverable";
+  if (!mx.valid && mx.status !== "error") return "undeliverable"; // nxdomain, null MX, or no records at all
+  // Static list knowledge holds even when DNS was unreachable.
+  if (domainInfo.isDisposable) return "risky";
+  if (mx.status === "error") return "unknown";
+  if (smtp.verdict === "catch_all") return "risky";
+  return "deliverable";
+}
+
 interface ScoreInput {
   mx: EmailReport["mx"];
   smtp: EmailReport["smtp"];
@@ -177,6 +202,14 @@ interface ScoreInput {
 /** Folds every signal into a 0–100 deliverability confidence score. */
 function computeScore({ mx, smtp, domainInfo, isRoleAccount, hasTypo }: ScoreInput): number {
   if (domainInfo.isDisposable) return 2;
+  if (mx.status === "error") {
+    // DNS never answered — score reflects "unverified", not "bad".
+    let s = 45;
+    if (domainInfo.isFreeProvider) s += 15; // known major provider: the domain surely exists.
+    if (isRoleAccount) s -= 8;
+    if (hasTypo) s -= 25;
+    return Math.max(0, Math.min(100, s));
+  }
   if (!mx.valid) return 5;
 
   let score = 55; // baseline: syntactically valid + has MX.
