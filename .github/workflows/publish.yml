@@ -64,7 +64,6 @@ jobs:
             - name: Sync version from git tag to package.json
               run: |
                   VERSION="${GITHUB_REF#refs/tags/v}"
-                  cd 
                   VERSION="$VERSION" node -e "
                     const fs = require('fs');
                     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
