@@ -1,0 +1,63 @@
+{
+  "name": "mr-email-checker",
+  "version": "0.1.0",
+  "description": "Production-grade email validation for Node.js — syntax, MX records, SMTP mailbox verification, disposable/free-provider detection, custom-domain classification, catch-all detection, typo suggestions and risk scoring.",
+  "keywords": [
+    "email",
+    "validation",
+    "verification",
+    "mx",
+    "smtp",
+    "disposable-email",
+    "email-checker",
+    "mailbox",
+    "deliverability",
+    "typescript"
+  ],
+  "license": "MIT",
+  "author": "Rohit Tiwari <https://rohittiwari.me> (@rollease)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rohittiwari-dev/mr-email-checker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rohittiwari-dev/mr-email-checker/issues"
+  },
+  "homepage": "https://github.com/rohittiwari-dev/mr-email-checker#readme",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run build",
+    "update-lists": "node scripts/update-lists.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
